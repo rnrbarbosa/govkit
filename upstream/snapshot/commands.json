@@ -85,6 +85,13 @@
     "agent-maturity",
     "agent-security"
   ],
+  "arckit-arc42": [
+    "arc42",
+    "arc42-concepts",
+    "arc42-debt",
+    "arc42-handover",
+    "arc42-quality"
+  ],
   "arckit-at": [
     "at-barrierefreiheit",
     "at-bvergg",
@@ -152,6 +159,8 @@
     "nl-bio",
     "nl-cloud",
     "nl-exit",
+    "nl-gemma",
+    "nl-nora",
     "nl-tbb"
   ],
   "arckit-oaa": [
@@ -190,11 +199,32 @@
     "uae-uaepass",
     "uae-zero-bureaucracy"
   ],
+  "arckit-uk-defra": [
+    "uk-defra-ai-agents",
+    "uk-defra-ai-delivery",
+    "uk-defra-ai-guardrails",
+    "uk-defra-ai-triage",
+    "uk-defra-exception",
+    "uk-defra-guardrails",
+    "uk-defra-principles",
+    "uk-defra-tda"
+  ],
   "arckit-uk-finance": [
     "uk-fs-consumer-duty",
     "uk-fs-ctp-dependency",
     "uk-fs-safeguarding",
     "uk-fs-sca-rts"
+  ],
+  "arckit-uk-food": [
+    "uk-food-allergens",
+    "uk-food-check",
+    "uk-food-cleaning-schedule",
+    "uk-food-own-methods",
+    "uk-food-profile",
+    "uk-food-record-sheets",
+    "uk-food-safe-methods",
+    "uk-food-sign-off",
+    "uk-food-suppliers"
   ],
   "arckit-uk-gcloud": [
     "declaration",
@@ -212,6 +242,18 @@
     "social-value",
     "submission-pack",
     "supplier-profile"
+  ],
+  "arckit-uk-homeoffice": [
+    "uk-ho-ai-engineering",
+    "uk-ho-api",
+    "uk-ho-principles",
+    "uk-ho-product-docs",
+    "uk-ho-reliability",
+    "uk-ho-segas",
+    "uk-ho-test-strategy"
+  ],
+  "arckit-uk-legacy": [
+    "uk-legacy-assessment"
   ],
   "arckit-uk-nhs": [
     "uk-mdr-classification",
