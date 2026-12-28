@@ -66,7 +66,9 @@ if [[ "$FORCE_CREATE" != "true" ]]; then
     ARCKIT_DIR="$(get_arckit_dir "$REPO_ROOT")"
     GLOBAL_DIR="$(get_memory_dir "$REPO_ROOT")"
 
-    # Look for principles file with new naming convention (ARC-000-PRIN-*.md)
+    # Look for the global principles, ARC-000-PRIN-vX.Y.md. The name is checked
+    # in full: ARC-000-PRIN-COMP-*.md is a principles compliance assessment,
+    # which is not the principles themselves (#1255).
     #
     # `find` exits non-zero when $GLOBAL_DIR does not exist, and `2>/dev/null`
     # hides the reason. Under `set -euo pipefail` that killed the script right
@@ -75,7 +77,8 @@ if [[ "$FORCE_CREATE" != "true" ]]; then
     # Guard the directory and tolerate a non-zero find so the message can print.
     PRINCIPLES_FILE=""
     if [[ -d "$GLOBAL_DIR" ]]; then
-        PRINCIPLES_FILE=$(find "$GLOBAL_DIR" -name "ARC-000-PRIN-*.md" 2>/dev/null | head -1) || true
+        PRINCIPLES_FILE=$(find "$GLOBAL_DIR" -name "ARC-000-PRIN-v*.md" 2>/dev/null \
+            | grep -E '/ARC-000-PRIN-v[0-9]+(\.[0-9]+)?\.md$' | head -1) || true
     fi
 
     if [[ -z "$PRINCIPLES_FILE" || ! -f "$PRINCIPLES_FILE" ]]; then
@@ -397,7 +400,7 @@ if [[ "$OUTPUT_JSON" == "true" ]]; then
     echo "  \"success\": true,"
     echo "  \"project_dir\": \"$PROJECT_DIR\","
     echo "  \"project_number\": \"$PROJECT_NUMBER\","
-    echo "  \"project_name\": \"$PROJECT_NAME\","
+    echo "  \"project_name\": \"$(json_escape "$PROJECT_NAME")\","
     echo "  \"requirements_file\": \"$PROJECT_DIR/ARC-${PROJECT_NUMBER}-REQ-v1.0.md\","
     echo "  \"stakeholders_file\": \"$PROJECT_DIR/ARC-${PROJECT_NUMBER}-STKE-v1.0.md\","
     echo "  \"risk_file\": \"$PROJECT_DIR/ARC-${PROJECT_NUMBER}-RISK-v1.0.md\","
@@ -414,7 +417,7 @@ if [[ "$OUTPUT_JSON" == "true" ]]; then
     echo "  \"global_external_dir\": \"$REPO_ROOT/projects/000-global/external\","
     echo "  \"policies_dir\": \"$REPO_ROOT/projects/000-global/policies\","
     echo -n "  \"next_steps\": "
-    output_json_array "${NEXT_STEPS[@]}"
+    output_json_array ${NEXT_STEPS[@]+"${NEXT_STEPS[@]}"}
     echo ""
     echo "}"
 else

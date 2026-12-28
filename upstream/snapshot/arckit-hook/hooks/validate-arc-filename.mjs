@@ -16,22 +16,35 @@
  *   - Corrects project ID to match directory number (ARC-999 in 001-foo/ -> ARC-001)
  *   - Moves multi-instance types to correct subdirectory (ADR -> decisions/)
  *   - Assigns next sequence number for multi-instance types missing one
- *   - Creates subdirectories as needed (mkdir -p)
+ *
+ * Valid type codes are those in config/doc-types.mjs plus any the repository
+ * registers in .arckit/doc-types.json for a /arckit:template-builder template
+ * (loadRepoDocTypes in hook-utils.mjs). A registered code can't redefine a
+ * built-in one and is always single-instance (#1198).
+ *
+ * The hook only reads the filesystem. It resolves file_path and acts only when the
+ * result lies inside <repo>/projects/<project>/, where <repo> is the repository the
+ * file is in when the session is in it too, and otherwise the session's (findWriteRoot
+ * in hook-utils.mjs), so a path that climbs out of projects/ with '..' is neither
+ * normalised nor named back to the model. A supplier's repository kept in a project's
+ * external/ folder is left alone. It never creates directories: it runs before the user
+ * approves the Write, and the Write tool creates missing parents itself.
  *
  * Hook Type: PreToolUse
  * Matcher: Write
  * Input (stdin):  JSON { tool_name, tool_input: { file_path, content }, ... }
- * Output (stdout): JSON {decision: 'block', reason} naming the corrected path, or the
- *                  valid type codes for an unknown one (model-visible so it can
- *                  self-correct), or empty for pass-through.
- * Exit code:       0 in all cases. The block path emits JSON with decision='block' so the
- *                  rejection reason is fed back to the model rather than failing as a hard
- *                  permission error (which only the user would see).
+ * Output (stdout): a PreToolUse deny (`hookSpecificOutput.permissionDecision: 'deny'`)
+ *                  whose reason names the corrected path, or the valid type codes for
+ *                  an unknown one (model-visible so it can self-correct), or empty for
+ *                  pass-through.
+ * Exit code:       0 in all cases. The deny carries the reason back to the model rather
+ *                  than failing as a hard permission error (which only the user would see).
  */
 
-import { readFileSync, readdirSync, mkdirSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { KNOWN_TYPES, MULTI_INSTANCE_TYPES, SUBDIR_MAP } from '../config/doc-types.mjs';
+import { findWriteRoot, loadRepoDocTypes, preToolUseDeny, projectRelPath, REPO_DOC_TYPES_PATH } from './hook-utils.mjs';
 
 // --- Main ---
 let raw = '';
@@ -49,29 +62,29 @@ try {
   process.exit(0);
 }
 
-let filePath = (data.tool_input || {}).file_path || '';
-if (!filePath) process.exit(0);
+if (!data || typeof data !== 'object') process.exit(0);
 
-// Resolve relative paths using cwd
-if (!filePath.startsWith('/')) {
-  const cwd = data.cwd || '';
-  if (cwd) filePath = join(cwd, filePath);
-}
+const rawPath = (data.tool_input || {}).file_path || '';
+if (typeof rawPath !== 'string' || !rawPath) process.exit(0);
+
+const cwd = resolve(typeof data.cwd === 'string' && data.cwd ? data.cwd : process.cwd());
+const filePath = resolve(cwd, rawPath);
 
 const filename = basename(filePath);
-const dirpath = dirname(filePath);
 
-// Early exit: only process ARC-*.md files under a projects/ directory
-if (!filePath.includes('/projects/')) process.exit(0);
+// Early exit: only process ARC-*.md files
 if (!filename.startsWith('ARC-')) process.exit(0);
 if (!filename.endsWith('.md')) process.exit(0);
 
-// --- Extract project directory info ---
-// Path format: .../projects/{NNN-name}/[subdir/]ARC-*.md
-const afterProjects = filePath.split('projects/')[1];
-const projectDirName = afterProjects.split('/')[0];
-const projectsBase = filePath.split('projects/')[0] + 'projects';
-const projectDir = join(projectsBase, projectDirName);
+// --- Confine to <repo>/projects/<project>/ ---
+// Path format: <repo>/projects/{NNN-name}/[subdir/]ARC-*.md
+const repoRoot = findWriteRoot(filePath, cwd) || cwd;
+const projectPath = projectRelPath(repoRoot, filePath);
+if (!projectPath) process.exit(0);
+const projectDirName = projectPath.split('/')[0];
+const projectDir = join(repoRoot, 'projects', projectDirName);
+// The file as the repository names it, which can differ from file_path in letter case.
+const currentPath = join(repoRoot, 'projects', projectPath);
 
 // Extract project number from directory name
 let dirProjectNum = '';
@@ -117,12 +130,19 @@ if (tm) {
 }
 
 // --- Validate doc type code ---
-if (!KNOWN_TYPES.has(docType)) {
+// A code the repository registers for a /arckit:template-builder template is
+// valid too (#1198). It is single-instance with no required subdirectory, so it
+// takes the project-root branch below.
+const repoTypes = loadRepoDocTypes(repoRoot);
+if (!KNOWN_TYPES.has(docType) && !Object.hasOwn(repoTypes, docType)) {
   const validList = [...KNOWN_TYPES].sort().join(' ');
-  console.log(JSON.stringify({
-    decision: 'block',
-    reason: `ArcKit: Unknown document type code '${docType}' in '${filename}'. Valid codes: ${validList}. Rename the file using one of those codes and retry.`,
-  }));
+  const repoCodes = Object.keys(repoTypes).sort();
+  const repoList = repoCodes.length
+    ? ` Registered in this repository's ${REPO_DOC_TYPES_PATH}: ${repoCodes.join(' ')}.`
+    : '';
+  console.log(JSON.stringify(preToolUseDeny(
+    `ArcKit: Unknown document type code '${docType}' in '${filename}'. Valid codes: ${validList}.${repoList} Rename the file using one of those codes and retry. A code made by /arckit:template-builder has to be listed under "types" in ${REPO_DOC_TYPES_PATH}.`,
+  )));
   process.exit(0);
 }
 
@@ -147,7 +167,6 @@ if (MULTI_INSTANCE_TYPES.has(docType)) {
 
   if (!seqNum) {
     // Claude omitted sequence number - scan directory and assign next available
-    mkdirSync(targetDir, { recursive: true });
     let lastNum = 0;
 
     try {
@@ -163,9 +182,6 @@ if (MULTI_INSTANCE_TYPES.has(docType)) {
     } catch { /* directory may not exist yet */ }
 
     seqNum = String(lastNum + 1).padStart(3, '0');
-  } else {
-    // Claude provided a sequence number - keep it, ensure directory exists
-    mkdirSync(targetDir, { recursive: true });
   }
 
   const correctedFilename = `ARC-${paddedPid}-${docType}-${seqNum}-v${normVersion}.md`;
@@ -174,22 +190,20 @@ if (MULTI_INSTANCE_TYPES.has(docType)) {
   // Single-instance type with required subdirectory (e.g. RSCH → research/)
   const requiredSubdir = SUBDIR_MAP[docType];
   const targetDir = join(projectDir, requiredSubdir);
-  mkdirSync(targetDir, { recursive: true });
   const correctedFilename = `ARC-${paddedPid}-${docType}-v${normVersion}.md`;
   correctedPath = join(targetDir, correctedFilename);
 } else {
   // Single-instance type in project root
   const correctedFilename = `ARC-${paddedPid}-${docType}-v${normVersion}.md`;
-  correctedPath = join(dirpath, correctedFilename);
+  correctedPath = join(dirname(currentPath), correctedFilename);
 }
 
 // --- Compare and output ---
-if (correctedPath === filePath) process.exit(0);
+if (correctedPath === currentPath) process.exit(0);
 
-// Block and name the corrected path; the directories above already exist, so the
-// retried Write lands first time.
-console.log(JSON.stringify({
-  decision: 'block',
-  reason: `ArcKit: '${basename(filePath)}' does not follow the ARC naming convention for this project. Write the same content to ${correctedPath} instead.`,
-}));
+// Block and name the corrected path; the retried Write creates any missing
+// subdirectory itself once the user approves it.
+console.log(JSON.stringify(preToolUseDeny(
+  `ArcKit: '${basename(filePath)}' does not follow the ARC naming convention for this project. Write the same content to ${correctedPath} instead.`,
+)));
 process.exit(0);
